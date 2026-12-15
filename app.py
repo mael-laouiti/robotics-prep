@@ -38,8 +38,8 @@ def unit_score_pct(unit_id):
     return 100.0 * s["correct"] / s["total"]
 
 
-def record_mcq_results(results):
-    """results: {unit_id: [bool, ...]} -> merge into persisted scores."""
+def record_results(results):
+    """results: {unit_id: [bool, ...]} (MCQ correctness + essay self-grades)."""
     scores = load_scores()
     for uid, oks in results.items():
         if not oks:
@@ -55,9 +55,9 @@ def new_session(questions):
     st.session_state.session = {
         "questions": questions,
         "idx": 0,
-        "results": {},      # unit_id -> [bool,...] for MCQs answered this session
-        "checked": False,   # current question already checked
-        "show_answer": False,
+        "results": {},      # unit_id -> [bool,...] for scored items this session
+        "checked": False,   # current MCQ already checked
+        "marked": None,     # current essay self-grade: None / True / False
     }
     st.session_state.page = "session"
     st.rerun()
@@ -136,7 +136,7 @@ def summary_page():
     kind_word = "PA" if unit["kind"] == "pa" else "Seminar"
     st.title(f"{kind_word} {unit['id']} summary")
     st.markdown(
-        f'<span class="score-badge {css}">MCQ score: {label}</span>',
+        f'<span class="score-badge {css}">Score: {label}</span>',
         unsafe_allow_html=True,
     )
     st.caption(unit["title"])
@@ -260,6 +260,24 @@ def session_page():
             if q.get("answer"):
                 st.markdown("**Full answer:**")
                 st.write(q["answer"])
+        st.markdown("After comparing with the model answer, grade yourself (counts toward the score):")
+        g1, g2 = st.columns(2)
+        with g1:
+            got = st.button("Got it", disabled=sess["marked"] is not None)
+        with g2:
+            missed = st.button("Missed it", disabled=sess["marked"] is not None)
+        if got and sess["marked"] is None:
+            sess["results"].setdefault(q["unit"], []).append(True)
+            sess["marked"] = True
+            st.rerun()
+        if missed and sess["marked"] is None:
+            sess["results"].setdefault(q["unit"], []).append(False)
+            sess["marked"] = False
+            st.rerun()
+        if sess["marked"] is True:
+            st.markdown('<div class="feedback-ok">Recorded: got it.</div>', unsafe_allow_html=True)
+        elif sess["marked"] is False:
+            st.markdown('<div class="feedback-ko">Recorded: missed it.</div>', unsafe_allow_html=True)
 
     st.divider()
     b1, b2 = st.columns([1, 3])
@@ -274,14 +292,16 @@ def session_page():
                 if st.button("Skip without checking"):
                     s["idx"] += 1
                     s["checked"] = False
+                    s["marked"] = None
                     st.rerun()
             else:
                 if idx == total - 1:
-                    record_mcq_results(sess["results"])
+                    record_results(sess["results"])
                     st.session_state.page = "results"
                 else:
                     s["idx"] += 1
                     s["checked"] = False
+                    s["marked"] = None
                 st.rerun()
     with b2:
         if st.button("Abort session"):
@@ -297,7 +317,7 @@ def results_page():
     total_ok = sum(sum(v) for v in res.values())
     st.title("Session results")
     if total_q:
-        st.metric("MCQ accuracy this session", f"{100*total_ok/total_q:.0f}%", f"{total_ok}/{total_q}")
+        st.metric("Score this session (MCQ + self-graded essays)", f"{100*total_ok/total_q:.0f}%", f"{total_ok}/{total_q}")
         for uid, oks in res.items():
             pct_new = unit_score_pct(uid)
             css, label = score_class(pct_new)
@@ -307,7 +327,7 @@ def results_page():
                 unsafe_allow_html=True,
             )
     else:
-        st.info("No MCQs in this session (essay-only). Review the model answers above.")
+        st.info("Nothing scored this session. Review the model answers above.")
     if st.button("Back to menu", type="primary"):
         st.session_state.page = "home"
         st.session_state.session = None
