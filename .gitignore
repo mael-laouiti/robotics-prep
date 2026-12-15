@@ -1,1 +1,4 @@
 materials/
+.venv/
+.scores.json
+__pycache__/
